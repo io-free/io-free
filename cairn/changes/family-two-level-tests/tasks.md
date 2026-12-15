@@ -20,6 +20,7 @@ change: family-two-level-tests
   - [ ] applications: cardamum, calendula, carillon, Himalaya, neverest, Android (Java seams too), ortie
 - [ ] Per repository: library tests a D row names must exist after that library's own rework before the D is deleted
 - [ ] Integration gaps (ruling 8): Fastmail credentialed JMAP, Stalwart ManageSieve, Himalaya SMTP send, carillon IMAP and DAV, Android e2e Graph, JMAP send, Google People, pagination
+- [x] prodcount.py counts Rust code lines with its own lexer, no longer with tokei (tokei read the char literal `'"'` as opening a string and some doc comments as Markdown: Himalaya HEAD 7f046588 counted 41,300 production lines for 37,183), 2026-12-15
 - [ ] Re-measure production and test lines per repository with prodcount.py in this folder (`nix-shell -p python3 tokei --run "python3 -I prodcount.py REPO [REF]"`)
 - [ ] Log per repository, then archive this change
 

@@ -11,8 +11,16 @@ into a scratch directory, counted, then deleted. Without REF the working
 tree is counted: every tracked file plus every untracked one git does not
 ignore (`git ls-files -co --exclude-standard`), as it is on disk.
 
-Lines are tokei's code lines: no blanks, no comments. A line is a test
-line when it is:
+Lines are code lines: no blanks, no comments. Rust lines are counted by
+this script's own lexer, the one that finds the gated items: a line is code
+when it holds anything but white space outside `//` and nested `/* */`
+comments (doc comments included), or lies within a literal (string, byte
+or C string, raw string `r#"..."#`, char, byte char; a line inside a
+multi-line string is code, blank or not). Other languages are tokei's code
+lines. tokei is not used for Rust: it reads the char literal `'"'` as
+opening a string (every later line of the file then counts as code, blanks
+and gated lines included) and reads some doc comments as Markdown, losing
+the code after them. A line is a test line when it is:
 
 - inside an item gated by a `cfg` whose predicate needs `test`: `test`,
   `all(test, ...)`, `any(...)` whose every branch needs it; `not(test)`
@@ -86,23 +94,42 @@ def walked(root):
 # Rust scanning.
 
 
-def mask(text):
-    """The text with every comment, string and char literal blanked out to
-    spaces (newlines kept), so braces and keywords are found by position."""
-    out = list(text)
+WORD = re.compile(r"\w+")
+RAW_STRING = re.compile(r'[bc]?r(#*)"')
+STRING = re.compile(r'[bc]?"')
+
+
+def string_end(text, j):
+    """Index just past the `"` closing a string whose body starts at `j`."""
+    n = len(text)
+    while j < n and text[j] != '"':
+        j += 2 if text[j] == "\\" else 1
+    return min(j + 1, n)
+
+
+def char_end(text, i):
+    """Index just past the char literal opening at the `'` at `i`, or None
+    when that `'` opens a lifetime or a label (`'a`, `'static`)."""
+    if text.startswith("\\", i + 1):
+        j = text.find("'", i + 3)
+        return None if j < 0 else j + 1
+    if i + 2 < len(text) and text[i + 2] == "'" and text[i + 1] != "\n":
+        return i + 3
+    return None
+
+
+def lex(text):
+    """The comments and literals of a Rust source, as (kind, start, end)
+    spans, kind "comment" (line, block nested, doc) or "literal" (string,
+    byte and C string, raw string, char, byte char)."""
+    spans = []
     i, n = 0, len(text)
-
-    def blank(a, b):
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
-
     while i < n:
         c = text[i]
         if text.startswith("//", i):
             j = text.find("\n", i)
             j = n if j < 0 else j
-            blank(i, j)
+            spans.append(("comment", i, j))
             i = j
         elif text.startswith("/*", i):
             depth, j = 1, i + 2
@@ -113,39 +140,72 @@ def mask(text):
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
-            blank(i, j)
+            spans.append(("comment", i, j))
             i = j
-        elif re.match(r'b?r#*"', text[i : i + 300]) and (
-            i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
-        ):
-            m = re.match(r'b?r(#*)"', text[i:])
-            if not m:
-                i += 1
-                continue
-            end = '"' + m.group(1)
-            j = text.find(end, i + m.end())
-            j = n if j < 0 else j + len(end)
-            blank(i, j)
+        elif c == '"':
+            j = string_end(text, i + 1)
+            spans.append(("literal", i, j))
             i = j
-        elif c == '"' or (c == "b" and text.startswith('b"', i)):
-            j = i + (2 if c == "b" else 1)
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            blank(i, j + 1)
-            i = j + 1
         elif c == "'":
-            if text.startswith("\\", i + 1):
-                j = text.find("'", i + 3)
-                blank(i, j + 1)
-                i = j + 1
-            elif i + 2 < n and text[i + 2] == "'":
-                blank(i, i + 3)
-                i += 3
-            else:
+            j = char_end(text, i)
+            if j is None:
                 i += 1
+            else:
+                spans.append(("literal", i, j))
+                i = j
+        elif c.isalnum() or c == "_":
+            raw = RAW_STRING.match(text, i)
+            quoted = STRING.match(text, i)
+            if raw:
+                end = '"' + raw.group(1)
+                j = text.find(end, raw.end())
+                j = n if j < 0 else j + len(end)
+            elif quoted:
+                j = string_end(text, quoted.end())
+            elif text.startswith("b'", i):
+                j = char_end(text, i + 1)
+            else:
+                j = None
+            if j is None:
+                i = WORD.match(text, i).end()
+            else:
+                spans.append(("literal", i, j))
+                i = j
         else:
             i += 1
+    return spans
+
+
+def mask(text):
+    """The text with every comment, string and char literal blanked out to
+    spaces (newlines kept), so braces and keywords are found by position."""
+    out = list(text)
+    for _, a, b in lex(text):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
     return "".join(out)
+
+
+def code_lines(text):
+    """Per line of `text`, whether it is a code line: it holds a character
+    outside comments other than white space, or lies within a literal (a
+    line inside a multi-line string, blank or not, is code)."""
+    out = list(text.replace("﻿", " "))
+    starts = line_starts(text)
+    code = [False] * len(starts)
+    for kind, a, b in lex(text):
+        if kind == "literal":
+            for k in range(line_of(starts, a), line_of(starts, max(a, b - 1)) + 1):
+                code[k] = True
+        else:
+            for k in range(a, b):
+                if out[k] != "\n":
+                    out[k] = " "
+    for k, line in enumerate("".join(out).split("\n")):
+        if line.strip():
+            code[k] = True
+    return code
 
 
 def matching(masked, i, open_, close):
@@ -352,8 +412,9 @@ def in_test_dir(rel):
 
 
 def split_tree(root, files, prod_dir, test_dir, report):
-    """Writes each file of `root` under `prod_dir` or `test_dir`, a Rust file
-    split line by line between both."""
+    """Writes each file of `root` but the Rust ones under `prod_dir` or
+    `test_dir`, and returns the production and test code lines of the Rust
+    ones, a file split line by line between both."""
     files = [f for f in files if not f.split(os.sep)[0] == "cairn"]
     present = set(files)
     cache = {}
@@ -380,6 +441,7 @@ def split_tree(root, files, prod_dir, test_dir, report):
             for name, path_attr in mods:
                 for child in child_files(rel, name, path_attr, present):
                     whole_test |= subtree(child, present, texts)
+    rust_prod = rust_test = 0
     for rel in sorted(files):
         src = os.path.join(root, rel)
         is_test = (
@@ -389,24 +451,42 @@ def split_tree(root, files, prod_dir, test_dir, report):
         )
         if rel in partial and not is_test:
             text = texts(rel)
-            lines = text.split("\n")
-            starts = [0]
-            for line in lines[:-1]:
-                starts.append(starts[-1] + len(line) + 1)
-            gated = [False] * len(lines)
+            starts = line_starts(text)
+            gated = [False] * len(starts)
             for a, b in partial[rel]:
                 la = line_of(starts, a)
                 lb = line_of(starts, max(a, b - 1))
                 for k in range(la, lb + 1):
                     gated[k] = True
                 report.append((rel, la + 1, lb + 1))
-            write(prod_dir, rel, "\n".join("" if g else l for l, g in zip(lines, gated)))
-            write(test_dir, rel, "\n".join(l if g else "" for l, g in zip(lines, gated)))
+            for code, g in zip(code_lines(text), gated):
+                if code and g:
+                    rust_test += 1
+                elif code:
+                    rust_prod += 1
+        elif os.path.islink(src):
+            continue
+        elif rel.endswith(".rs"):
+            lines = sum(code_lines(texts(rel)))
+            if is_test:
+                rust_test += lines
+            else:
+                rust_prod += lines
         else:
             dest = os.path.join(test_dir if is_test else prod_dir, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            if not os.path.islink(src):
-                shutil.copyfile(src, dest)
+            shutil.copyfile(src, dest)
+    return rust_prod, rust_test
+
+
+def line_starts(text):
+    """The offset of each line of `text`, the empty one after a final
+    newline included."""
+    starts = [0]
+    for k, ch in enumerate(text):
+        if ch == "\n":
+            starts.append(k + 1)
+    return starts
 
 
 def line_of(starts, offset):
@@ -418,13 +498,6 @@ def line_of(starts, offset):
         else:
             hi = mid - 1
     return lo
-
-
-def write(base, rel, text):
-    dest = os.path.join(base, rel)
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(dest, "w", encoding="utf-8") as fh:
-        fh.write(text)
 
 
 def tokei(path):
@@ -461,8 +534,11 @@ def main(argv):
         os.makedirs(prod_dir)
         os.makedirs(test_dir)
         report = []
-        split_tree(root, files, prod_dir, test_dir, report)
+        rust_prod, rust_test = split_tree(root, files, prod_dir, test_dir, report)
         prod, test = tokei(prod_dir), tokei(test_dir)
+        for counts, lines in ((prod, rust_prod), (test, rust_test)):
+            if lines:
+                counts["Rust"] = lines
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

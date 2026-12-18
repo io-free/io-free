@@ -89,7 +89,7 @@ Accepted as recommended, all at once ("Oui à tout"):
 
 1. P1: io-http defines an exchange request `HttpSend` (the request and its `NetProfile`, an owned response) and a layer answering it over the network requests, one connection per origin kept alive; a redirect comes back as a value, never followed by the layer.
 2. P2: a shared filesystem group in io-free, one request per path, answered by an `FsHost` in pimalaya-stream; locks stay io-mbox's own requests.
-3. P3: the wall clock, randomness and identity are parameters given before the call; no `TimeWall` request.
+3. P3: the wall clock, randomness and identity are parameters given before the call; no `TimeWall` request. Revised by the owner on 2026-12-18 for the wall clock and identity (see below).
 4. P5: every port adds the `XClient`/`XClientAsync` trait pair with `run`.
 5. P6: nothing is published; every crate takes the others by git pins on their `coroutine-v2` branches.
 6. io-sasl stays as it is.
@@ -109,3 +109,9 @@ Taken while reviewing io-smtp; the io-smtp side is io-smtp cairn/changes/the-own
 5. A hand-rolled byte search gives way to the `memchr` crate (`default-features = false`): io-smtp and io-http src/scan.rs.
 6. Item order is GUIDELINES crate-010 (consts, then the file's own error, each type followed by its inherent then trait impls, tests last); with crate-004's import order and inline-001's module headers, it gets a guard script shared by the family, applied crate by crate as each is touched.
 7. io-smtp's server session moves onto io-free, lifting this change's exclusion for it (out of scope line); the io-imap and io-webdav servers stay out.
+
+## Owner ruling, 2026-12-18 (P3 revised)
+
+- The wall clock and the host's identity are requests, asked where the value is used: `TimeWall` in io-time (the time since the Unix epoch), `EnvHostnameGet` and `EnvPidGet` in io-env. A wall clock given as a parameter grows stale while its coroutine runs (io-mbox judged a dotlock's age from a `now` taken before a long copy or wait, and had to count on with `TimeNow`, io-mbox cairn/log/2026-12-06-coroutine-v2.md); a request answered at the moment it is read has no such gap.
+- Randomness stays a parameter where it is today (the SCRAM nonce); a request for it is not ruled.
+- Follows: io-time-std, io-env-std and io-free-hosts answer the new requests; io-maildir and io-mbox ask them, their `pim` features without `std`, io-mbox's `now` parameter and its monotonic correction gone. Tracked in io-pim cairn/changes/the-account-layer.

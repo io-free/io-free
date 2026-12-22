@@ -1,7 +1,8 @@
 //! # Driver
 //!
 //! Polls a future over a vocabulary, its requests and replies passing through
-//! a slot the waker leads to. Every `unsafe` of the crate lives here.
+//! a slot the waker leads to, and the events it emits queued there. Every
+//! `unsafe` of the crate lives here.
 
 use core::{
     any::TypeId,
@@ -13,9 +14,11 @@ use core::{
     task::{Context, Poll, RawWaker, RawWakerVTable, Waker},
 };
 
+use alloc::vec::{Drain, Vec};
+
 use crate::{
     buffer::{Handle, ReadView},
-    vocab::{Lend, Request, Vocab, Yields},
+    vocab::{Emits, Lend, Request, Vocab, Yields},
 };
 
 /// The vtable of the one waker `Driver::resume` builds per poll.
@@ -69,11 +72,13 @@ struct Header {
     owner: *const (),
 }
 
-/// The slot of one poll, its header first whatever `V`.
+/// The slot of one poll, its header first whatever `V`, and the events the
+/// coroutine emitted, in order.
 #[repr(C)]
 struct Slot<V: Vocab> {
     header: Header,
     state: SlotState<V>,
+    events: Vec<V::Event>,
 }
 
 /// Moves a value into the same type under another lifetime.
@@ -96,18 +101,25 @@ fn waker_clone(_: *const ()) -> RawWaker {
 
 fn waker_noop(_: *const ()) {}
 
-/// The state of the slot `cx` was built over.
+/// The fields of the slot a future reaches, the header left out.
+struct SlotFields<'c, V: Vocab> {
+    state: &'c mut SlotState<V>,
+    events: &'c mut Vec<V::Event>,
+}
+
+/// The state and the events of the slot `cx` was built over.
 ///
 /// Only `Driver::resume` builds a `VTABLE` waker, living no longer than its
 /// poll, so it points to a live slot. Its header, written before the poll,
 /// is read raw, forming no reference over the slot: nothing is read as
-/// `Slot<V>` before the header proves the slot is one.
+/// `Slot<V>` before the header proves the slot is one, and the header is
+/// never borrowed.
 ///
 /// The `Sync` waker may reach another thread during the poll, but the
 /// context `Driver::resume` polls with is neither `Send` nor `Sync`: polled
 /// with it, the caller runs on its thread, and its `'c` borrow keeps a
 /// second access out until this one ends.
-fn slot_of<'c, V: Vocab>(cx: &'c mut Context<'_>) -> &'c mut SlotState<V> {
+fn slot_of<'c, V: Vocab>(cx: &'c mut Context<'_>) -> SlotFields<'c, V> {
     let here = &raw const *cx as *const ();
     let waker = cx.waker();
     assert!(ptr::eq(waker.vtable(), &VTABLE), "polled outside a Driver");
@@ -121,7 +133,12 @@ fn slot_of<'c, V: Vocab>(cx: &'c mut Context<'_>) -> &'c mut SlotState<V> {
 
     let data = waker.data() as *mut Slot<V>;
     // SAFETY: inside the poll of `Driver::resume`, on its thread (above).
-    unsafe { &mut (*data).state }
+    unsafe {
+        SlotFields {
+            state: &mut (*data).state,
+            events: &mut (*data).events,
+        }
+    }
 }
 
 /// Puts a request in the empty slot; panics when one is in flight.
@@ -171,7 +188,7 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
         let this = Pin::get_mut(self);
-        let state = slot_of::<V>(cx);
+        let state = slot_of::<V>(cx).state;
 
         if let Some(ask) = this.ask.take() {
             put(state, SlotState::Asked(<V as Yields<Q>>::wrap(ask)));
@@ -239,7 +256,7 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
         let this = Pin::get_mut(self);
-        let state = slot_of::<V>(cx);
+        let state = slot_of::<V>(cx).state;
 
         if let Some(handle) = this.handle.take() {
             put(state, SlotState::Peeked(handle));
@@ -293,7 +310,7 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = Pin::get_mut(self);
-        let state = slot_of::<V>(cx);
+        let state = slot_of::<V>(cx).state;
 
         if let Some(handle) = this.handle.take() {
             put(state, SlotState::PeekedOr(handle, read_of::<V, Q>));
@@ -319,11 +336,53 @@ fn read_of<V: Yields<Q>, Q: Lend>(handle: Handle) -> V::Yield {
     V::wrap(Q::ask(handle))
 }
 
+/// The leaf future of an emitted event.
+///
+/// Its one poll queues the event in the slot, as the vocabulary keeps it
+/// ([`Emits::event`]), and completes: the coroutine is never suspended.
+pub struct Emitting<V: Vocab, E> {
+    event: Option<E>,
+    vocab: PhantomData<fn() -> V>,
+}
+
+impl<V: Vocab, E> Emitting<V, E> {
+    /// Prepares the emission of `event`, for `Io` only.
+    #[doc(hidden)]
+    pub fn new(event: E) -> Self {
+        Self {
+            event: Some(event),
+            vocab: PhantomData,
+        }
+    }
+}
+
+/// Nothing is pinned: the event moves out, never polled in place.
+impl<V: Vocab, E> Unpin for Emitting<V, E> {}
+
+impl<V: Emits<E>, E> Future for Emitting<V, E> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = Pin::get_mut(self);
+        let event = this.event.take().expect("polled after completion");
+        let events = slot_of::<V>(cx).events;
+
+        if let Some(event) = V::event(event) {
+            events.push(event);
+        }
+
+        Poll::Ready(())
+    }
+}
+
 /// Any future over a vocabulary, seen as a classic coroutine.
 ///
-/// The caller pins the future (`core::pin::pin!`), so nothing is allocated.
+/// The caller pins the future (`core::pin::pin!`), so nothing is allocated
+/// but the queue of the events the coroutine emits, for a vocabulary
+/// keeping them.
 pub struct Driver<'f, V: Vocab, F: Future + ?Sized> {
     future: Pin<&'f mut F>,
+    events: Vec<V::Event>,
     vocab: PhantomData<fn() -> V>,
 }
 
@@ -332,8 +391,14 @@ impl<'f, V: Vocab, F: Future + ?Sized> Driver<'f, V, F> {
     pub fn new(future: Pin<&'f mut F>) -> Self {
         Self {
             future,
+            events: Vec::new(),
             vocab: PhantomData,
         }
+    }
+
+    /// Hands over the events emitted since the last call, in order.
+    pub fn events(&mut self) -> Drain<'_, V::Event> {
+        self.events.drain(..)
     }
 
     /// Runs the future to its next request.
@@ -397,6 +462,7 @@ impl<'f, V: Vocab, F: Future + ?Sized> Driver<'f, V, F> {
                 owner: ptr::null(),
             },
             state,
+            events: mem::take(&mut self.events),
         };
 
         let data = &raw mut slot;
@@ -406,6 +472,7 @@ impl<'f, V: Vocab, F: Future + ?Sized> Driver<'f, V, F> {
         // SAFETY: `data` points to `slot`, alive, no reference over it.
         unsafe { (*data).header.owner = &raw const cx as *const () };
         let poll = self.future.as_mut().poll(&mut cx);
+        self.events = mem::take(&mut slot.events);
 
         match (poll, slot.state) {
             (Poll::Ready(output), SlotState::Empty) => CoroutineState::Complete(output),

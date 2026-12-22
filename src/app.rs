@@ -50,6 +50,27 @@ pub trait Module<'a>: Sized {
     fn new(view: Self::View) -> Self;
 }
 
+/// The events module of a catalogue, named by its `events:` line: it is
+/// handed every event the application's coroutines emit, in order.
+///
+/// The Rust module holding it exports it as `Module<'a>`, like a module's,
+/// with no slot.
+pub trait Listen<'a>: Sized {
+    /// What it is handed: one family's event (io-pim's `PimEvent`), or the
+    /// sum [`events!`](crate::events!) declares.
+    type Event;
+
+    /// What it is built from, as [`Module::View`].
+    type View;
+
+    /// Builds the module.
+    fn new(view: Self::View) -> Self;
+
+    /// Takes one event, at the yield or the completion following its
+    /// emission; the coroutine resumes once it returns.
+    fn listen(&mut self, event: Self::Event);
+}
+
 /// A module's [`Module::View`], taken from the application's configuration
 /// borrowed for `'c`.
 pub trait FromConfig<'c, C: ?Sized> {
@@ -161,6 +182,12 @@ pub trait Slot<S>: Vocab {
 /// blocking ([`Run`](crate::run::Run)).
 ///
 /// Each path names a Rust module exporting `Module<'a>` and `Slot`.
+///
+/// An optional line `events: path;`, anywhere, names the events module
+/// ([`Listen`]), the name `events` being reserved: the vocabulary then
+/// emits every event its `Event` converts from, and each pump hands them
+/// to it in order, at each yield and at completion, those of a nested
+/// front included. Without it, every event is dropped and none is stored.
 /// Generates `App<'a>` (the modules and the read buffers), `AppModules`,
 /// the vocabulary `AppVocab` with its sums `AppYield` and `AppOutput`,
 /// `App::new(&config)`, `App::with_buffers` and its `AppWithBuffers`, and
@@ -209,9 +236,56 @@ pub trait Slot<S>: Vocab {
 /// ```
 #[macro_export]
 macro_rules! app {
-    ($($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
-        $crate::app!(@catalogue $($(#[cfg($c)])? $f: $($p)::+;)+);
-        $crate::app!(@blocking $($(#[cfg($c)])? $f: $($p)::+;)+);
+    (@split $mode:ident [$($ev:tt)*] [$($lines:tt)*]
+        events : $($e:ident)::+ ; $($rest:tt)*) => {
+        $crate::app!(@split $mode [$($e)::+] [$($lines)*] $($rest)*);
+    };
+    (@split $mode:ident $ev:tt [$($lines:tt)*]
+        $(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ; $($rest:tt)*) => {
+        $crate::app!(@split $mode $ev [$($lines)* $(#[cfg($c)])? $f: $($p)::+;] $($rest)*);
+    };
+    (@split $mode:ident $ev:tt [$($lines:tt)*]) => {
+        $crate::app!(@catalogue $ev $($lines)*);
+        $crate::app!(@$mode $ev $($lines)*);
+    };
+    (@event []) => { ::core::convert::Infallible };
+    (@event [$($e:ident)::+]) => {
+        <$($e)::+::Module<'static> as $crate::app::Listen<'static>>::Event
+    };
+    (@events_module [] $a:lifetime) => { () };
+    (@events_module [$($e:ident)::+] $a:lifetime) => { $($e)::+::Module<$a> };
+    (@events_view [] $a:lifetime) => { () };
+    (@events_view [$($e:ident)::+] $a:lifetime) => {
+        <$($e)::+::Module<$a> as $crate::app::Listen<$a>>::View
+    };
+    (@events_new [] $a:lifetime $config:ident) => { () };
+    (@events_new [$($e:ident)::+] $a:lifetime $config:ident) => {
+        <$($e)::+::Module<$a> as $crate::app::Listen<$a>>::new(
+            $crate::app::FromConfig::from_config($config),
+        )
+    };
+    (@emits []) => {
+        impl<E> $crate::vocab::Emits<E> for AppVocab {
+            fn event(_: E) -> ::core::option::Option<::core::convert::Infallible> {
+                ::core::option::Option::None
+            }
+        }
+    };
+    (@emits [$($e:ident)::+]) => {
+        impl<E> $crate::vocab::Emits<E> for AppVocab
+        where
+            $crate::app!(@event [$($e)::+]): ::core::convert::From<E>,
+        {
+            fn event(
+                event: E,
+            ) -> ::core::option::Option<$crate::app!(@event [$($e)::+])> {
+                ::core::option::Option::Some(::core::convert::From::from(event))
+            }
+        }
+    };
+    (@resume [] $pump:ident $modules:ident) => { $pump.resume() };
+    (@resume [$($e:ident)::+] $pump:ident $modules:ident) => {
+        $pump.resume_with(|event| $crate::app::Listen::listen(&mut $modules.events, event))
     };
     (@view [] $f:ident $a:lifetime $($p:ident)::+) => {
         <$($p)::+::Module<$a> as $crate::app::Module<$a>>::View
@@ -232,7 +306,7 @@ macro_rules! app {
             pub type View<'a> = ();
         }
     };
-    (@catalogue $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
+    (@catalogue $ev:tt $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
         $(
             $(#[cfg($c)])?
             const _: () = {
@@ -284,6 +358,7 @@ macro_rules! app {
         impl $crate::vocab::Vocab for AppVocab {
             type Yield = AppYield;
             type Output<'o> = AppOutput<'o>;
+            type Event = $crate::app!(@event $ev);
 
             fn unread_handles(ask: &AppYield) -> &[$crate::buffer::Handle] {
                 match *ask {
@@ -423,6 +498,8 @@ macro_rules! app {
             }
         }
 
+        $crate::app!(@emits $ev);
+
         /// The modules of the catalogue, one field per line.
         pub struct AppModules<'a> {
             $(
@@ -430,6 +507,8 @@ macro_rules! app {
                 #[allow(missing_docs)]
                 pub $f: $($p)::+::Module<'a>,
             )+
+            /// The events module, `()` without an `events:` line.
+            pub events: $crate::app!(@events_module $ev 'a),
             lifetime: ::core::marker::PhantomData<&'a ()>,
         }
 
@@ -455,6 +534,7 @@ macro_rules! app {
                     $crate::app!(@view [$($c)?] $f 'a $($p)::+):
                         $crate::app::FromConfig<'c, C>,
                 )+
+                $crate::app!(@events_view $ev 'a): $crate::app::FromConfig<'c, C>,
             {
                 Self {
                     modules: AppModules {
@@ -464,6 +544,7 @@ macro_rules! app {
                                 $crate::app::FromConfig::from_config(config),
                             ),
                         )+
+                        events: $crate::app!(@events_new $ev 'a config),
                         lifetime: ::core::marker::PhantomData,
                     },
                     buffers: $crate::buffer::ReadBuffers::new(
@@ -496,7 +577,7 @@ macro_rules! app {
             pub buffers: &'r mut $crate::buffer::ReadBuffers,
         }
     };
-    (@blocking $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
+    (@blocking $ev:tt $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
         impl<'a> AppModules<'a> {
             #[allow(unused_variables)]
             fn dispatch(
@@ -558,7 +639,7 @@ macro_rules! app {
                 let mut pump = $crate::pump::Pump::<AppVocab, _, _>::new(coroutine, &mut **buffers);
 
                 loop {
-                    match pump.resume() {
+                    match $crate::app!(@resume $ev pump modules) {
                         $crate::pump::PumpState::Yielded { request, answer } => {
                             modules.dispatch(request, answer);
                         }
@@ -580,7 +661,7 @@ macro_rules! app {
             }
         }
     };
-    (@async $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
+    (@async $ev:tt $($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
         impl<'a> AppWithBuffers<'_, 'a> {
             async fn pump<T>(
                 &mut self,
@@ -592,7 +673,7 @@ macro_rules! app {
                 let mut pump = $crate::pump::Pump::<AppVocab, _, _>::new(coroutine, &mut **buffers);
 
                 loop {
-                    let (request, answer) = match pump.resume() {
+                    let (request, answer) = match $crate::app!(@resume $ev pump modules) {
                         $crate::pump::PumpState::Yielded { request, answer } => (request, answer),
                         $crate::pump::PumpState::Complete(output) => break output,
                     };
@@ -709,6 +790,46 @@ macro_rules! app {
             }
         }
     };
+    ($($body:tt)+) => {
+        $crate::app!(@split blocking [] [] $($body)+);
+    };
+}
+
+/// Declares the sum of the event families an application listens to,
+/// `AppEvent`, one variant per family, `#[cfg]` allowed, and the `From`
+/// of each, so that the vocabulary of [`app!`](crate::app!) emits them all.
+/// `AppEvent` derives `Debug`, which every family must implement.
+///
+/// Its events module takes `type Event = AppEvent`. An application
+/// listening to one family needs none: its module takes that family's
+/// type.
+///
+/// ```rust,ignore
+/// events! {
+///     Pim(io_pim::watch::PimEvent),
+///     #[cfg(feature = "timer")]
+///     Timer(TimerEvent),
+/// }
+/// ```
+#[macro_export]
+macro_rules! events {
+    ($($(#[$m:meta])* $v:ident($e:ty)),+ $(,)?) => {
+        /// Every event family the application listens to.
+        #[allow(missing_docs)]
+        #[derive(Debug)]
+        pub enum AppEvent {
+            $($(#[$m])* $v($e),)+
+        }
+
+        $(
+            $(#[$m])*
+            impl ::core::convert::From<$e> for AppEvent {
+                fn from(event: $e) -> Self {
+                    AppEvent::$v(event)
+                }
+            }
+        )+
+    };
 }
 
 /// Declares an application's flat catalogue as [`app!`](crate::app!) does,
@@ -730,15 +851,20 @@ macro_rules! app {
 /// ```
 #[macro_export]
 macro_rules! app_async {
-    ($($(#[cfg($c:meta)])? $f:ident : $($p:ident)::+ ;)+) => {
-        $crate::app!(@catalogue $($(#[cfg($c)])? $f: $($p)::+;)+);
-        $crate::app!(@async $($(#[cfg($c)])? $f: $($p)::+;)+);
+    ($($body:tt)+) => {
+        $crate::app!(@split async [] [] $($body)+);
     };
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::run::Run;
+    use core::mem::size_of;
+
+    use crate::{
+        app::tests::requests::asked,
+        run::Run,
+        vocab::{Emits, Vocab},
+    };
 
     /// A catalogue whose every line is gated out, its `with_buffers` left
     /// unused.
@@ -756,5 +882,170 @@ mod tests {
     fn a_catalogue_gated_out_whole_runs_what_asks_nothing() {
         let mut app = gated_out::App::new(&());
         assert_eq!(app.run(|_| async { 7 }), 7);
+    }
+
+    /// Two requests: the outer one answered by a front emitting around
+    /// the inner one, answered plainly.
+    mod requests {
+        use core::future::Future;
+
+        use alloc::vec::Vec;
+
+        use crate::{
+            app::{Listen, Module, Serve},
+            buffer::HostBuffers,
+            io::Io,
+            pump::Answer,
+            slot::Route,
+            vocab::{Emits, Request, Vocab, Yields},
+        };
+
+        pub enum Outer {}
+
+        impl Request for Outer {
+            type Params = ();
+            type Output<'a> = u32;
+        }
+
+        impl Route for Outer {
+            type Slot = Self;
+        }
+
+        pub enum Inner {}
+
+        impl Request for Inner {
+            type Params = ();
+            type Output<'a> = u32;
+        }
+
+        impl Route for Inner {
+            type Slot = Self;
+        }
+
+        pub struct Fronted;
+
+        impl Module<'_> for Fronted {
+            type Vocab = Outer;
+            type View = ();
+
+            fn new((): ()) -> Self {
+                Self
+            }
+        }
+
+        impl<V> Serve<Outer, V> for Fronted
+        where
+            V: Yields<Outer> + Yields<Inner> + Emits<u32>,
+        {
+            fn serve<B: HostBuffers>(&mut self, (): (), _: Answer<'_, V, B>) {
+                unreachable!("the front answers");
+            }
+
+            fn front(
+                &self,
+                io: Io<V>,
+                (): (),
+            ) -> Result<impl Future<Output = V::Output<'static>> + use<V>, ()> {
+                Ok(async move {
+                    io.emit(2).await;
+                    let n = io.r#yield::<Inner, _, _>((), |n| n).await;
+                    io.emit(3).await;
+                    <V as Yields<Outer>>::reply(n)
+                })
+            }
+        }
+
+        pub struct Plain;
+
+        impl Module<'_> for Plain {
+            type Vocab = Inner;
+            type View = ();
+
+            fn new((): ()) -> Self {
+                Self
+            }
+        }
+
+        impl<V: Yields<Inner>> Serve<Inner, V> for Plain {
+            fn serve<B: HostBuffers>(&mut self, (): (), answer: Answer<'_, V, B>) {
+                answer.reply(<V as Yields<Inner>>::reply(7));
+            }
+        }
+
+        pub struct Seen(pub Vec<u32>);
+
+        impl Listen<'_> for Seen {
+            type Event = u32;
+            type View = ();
+
+            fn new((): ()) -> Self {
+                Self(Vec::new())
+            }
+
+            fn listen(&mut self, event: u32) {
+                self.0.push(event);
+            }
+        }
+
+        pub mod outer {
+            pub type Module<'a> = super::Fronted;
+            pub type Slot = super::Outer;
+        }
+
+        pub mod inner {
+            pub type Module<'a> = super::Plain;
+            pub type Slot = super::Inner;
+        }
+
+        pub mod seen {
+            pub type Module<'a> = super::Seen;
+        }
+
+        /// The outer request asked between two emissions.
+        pub async fn asked<V>(io: Io<V>) -> u32
+        where
+            V: Vocab + Yields<Outer> + Emits<u32>,
+        {
+            io.emit(1).await;
+            let n = io.r#yield::<Outer, _, _>((), |n| n).await;
+            io.emit(4).await;
+            n
+        }
+    }
+
+    #[allow(dead_code)]
+    mod listening {
+        use crate::app::tests::requests::{inner, outer, seen};
+
+        app! {
+            outer: outer;
+            events: seen;
+            inner: inner;
+        }
+    }
+
+    #[allow(dead_code)]
+    mod deaf {
+        use crate::app::tests::requests::{inner, outer};
+
+        app! {
+            outer: outer;
+            inner: inner;
+        }
+    }
+
+    #[test]
+    fn the_events_of_a_nested_front_reach_the_listener_in_order() {
+        let mut app = listening::App::new(&());
+        assert_eq!(7, app.run(asked));
+        assert_eq!([1, 2, 3, 4], app.modules.events.0[..]);
+    }
+
+    #[test]
+    fn an_app_without_events_drops_them_and_stores_none() {
+        let mut app = deaf::App::new(&());
+        assert_eq!(7, app.run(asked));
+        assert!(<deaf::AppVocab as Emits<u32>>::event(1).is_none());
+        assert_eq!(0, size_of::<<deaf::AppVocab as Vocab>::Event>());
     }
 }

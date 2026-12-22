@@ -506,6 +506,7 @@ mod gated {
     pub fn left(modules: AppModules<'_>, ask: AppYield, output: AppOutput<'_>) -> usize {
         let AppModules {
             env: _,
+            events: (),
             lifetime: _,
         } = modules;
 

@@ -2,15 +2,15 @@
 //!
 //! The zero-sized token coroutines ask their requests through. Each domain
 //! crate adds its methods as a trait on [`Io`] (io-net's `NetAsk`, say);
-//! this module holds the generic part: any request, and a peek at a stream's
-//! unread bytes.
+//! this module holds the generic part: any request, a peek at a stream's
+//! unread bytes, and an event emitted to the host.
 
 use core::marker::PhantomData;
 
 use crate::{
     buffer::{Handle, ReadView},
-    driver::{Peek, Yielding},
-    vocab::{Request, Vocab, Yields},
+    driver::{Emitting, Peek, Yielding},
+    vocab::{Emits, Request, Vocab, Yields},
 };
 
 /// The closure of a request whose reply is handed over as is.
@@ -45,6 +45,15 @@ impl<V: Vocab> Io<V> {
         F: for<'r> FnOnce(ReadView<'r>) -> T,
     {
         Peek::new(handle, then)
+    }
+
+    /// Emits `event`, queued for the host and handed over at the next yield
+    /// or at completion, in order; the coroutine is never suspended.
+    pub fn emit<E>(self, event: E) -> Emitting<V, E>
+    where
+        V: Emits<E>,
+    {
+        Emitting::new(event)
     }
 }
 

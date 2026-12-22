@@ -186,7 +186,19 @@ where
     ///
     /// Peeks never reach the host, a peek-or-read only as its read when
     /// nothing is unread, a wait only when none of its handles holds bytes.
+    /// The events emitted on the way are dropped: [`Self::resume_with`]
+    /// hands them over.
     pub fn resume(&mut self) -> PumpState<'_, V, B, F::Output> {
+        self.resume_with(drop)
+    }
+
+    /// Resumes as [`Self::resume`] does, handing `listen` the events the
+    /// coroutine emitted on the way, in order, before the request or the
+    /// output is returned, whatever the output.
+    pub fn resume_with<L>(&mut self, mut listen: L) -> PumpState<'_, V, B, F::Output>
+    where
+        L: FnMut(V::Event),
+    {
         let Self {
             driver,
             buffers,
@@ -233,6 +245,8 @@ where
                     state
                 }
             };
+
+            driver.events().for_each(&mut listen);
 
             match state {
                 CoroutineState::Peeking(handle) => {
@@ -408,4 +422,120 @@ impl<V: Vocab, B: HostBuffers> Answer<'_, V, B> {
 /// Puts a lent view in the vocabulary's output sum.
 fn lend_output<'b, V: Yields<Q>, Q: Lend>(view: ReadView<'b>) -> V::Output<'b> {
     V::reply(Q::reply(view))
+}
+
+#[cfg(test)]
+mod tests {
+    use core::pin::pin;
+
+    use alloc::{vec, vec::Vec};
+
+    use crate::{
+        buffer::ReadBufferNone,
+        io::Io,
+        pump::{Pump, PumpState},
+        vocab::{Emits, Request, Yields},
+    };
+
+    /// Asks the host for a number.
+    pub enum Ask {}
+
+    impl Request for Ask {
+        type Params = ();
+        type Output<'a> = u32;
+    }
+
+    crate::vocab! {
+        Listened, ListenedYield, ListenedOutput {
+            Ask(Ask),
+        }
+        events: u32
+    }
+
+    crate::vocab! {
+        Dropped, DroppedYield, DroppedOutput {
+            Ask(Ask),
+        }
+    }
+
+    /// Emits 1 and 2, asks, emits the answer, then 4.
+    async fn emitting<V: Yields<Ask> + Emits<u32>>(io: Io<V>) -> u32 {
+        io.emit(1).await;
+        io.emit(2).await;
+        let n = io.r#yield::<Ask, _, _>((), |n| n).await;
+        io.emit(n).await;
+        io.emit(4).await;
+        n
+    }
+
+    #[test]
+    fn events_reach_the_host_in_order_at_each_yield_and_at_completion() {
+        let coroutine = pin!(emitting(Io::<Listened>::new()));
+        let mut pump = Pump::<Listened, _, _>::new(coroutine, ReadBufferNone::default());
+        let mut seen = Vec::new();
+
+        match pump.resume_with(|event| seen.push(event)) {
+            PumpState::Yielded { answer, .. } => answer.reply(ListenedOutput::Ask(3)),
+            PumpState::Complete(_) => panic!("completed before asking"),
+        }
+        assert_eq!(vec![1, 2], seen);
+
+        let output = match pump.resume_with(|event| seen.push(event)) {
+            PumpState::Complete(output) => output,
+            PumpState::Yielded { .. } => panic!("asked twice"),
+        };
+        assert_eq!(3, output);
+        assert_eq!(vec![1, 2, 3, 4], seen);
+    }
+
+    #[test]
+    fn a_failing_coroutine_hands_its_events_over_with_its_failure() {
+        let io = Io::<Listened>::new();
+        let coroutine = pin!(async move {
+            io.emit(9u32).await;
+            Err::<(), _>("failed")
+        });
+        let mut pump = Pump::<Listened, _, _>::new(coroutine, ReadBufferNone::default());
+        let mut seen = Vec::new();
+
+        let output = match pump.resume_with(|event| seen.push(event)) {
+            PumpState::Complete(output) => output,
+            PumpState::Yielded { .. } => panic!("asked"),
+        };
+        assert_eq!(Err("failed"), output);
+        assert_eq!(vec![9], seen);
+    }
+
+    #[test]
+    fn a_plain_resume_drops_the_events_on_the_way() {
+        let coroutine = pin!(emitting(Io::<Listened>::new()));
+        let mut pump = Pump::<Listened, _, _>::new(coroutine, ReadBufferNone::default());
+        let mut seen = Vec::new();
+
+        match pump.resume() {
+            PumpState::Yielded { answer, .. } => answer.reply(ListenedOutput::Ask(3)),
+            PumpState::Complete(_) => panic!("completed before asking"),
+        }
+
+        assert!(matches!(
+            pump.resume_with(|event| seen.push(event)),
+            PumpState::Complete(3)
+        ));
+        assert_eq!(vec![3, 4], seen);
+    }
+
+    #[test]
+    fn a_vocabulary_dropping_events_stores_none_and_never_suspends() {
+        assert!(<Dropped as Emits<u32>>::event(1).is_none());
+
+        let io = Io::<Dropped>::new();
+        let coroutine = pin!(async move {
+            io.emit(1u32).await;
+            io.emit("two").await;
+            7
+        });
+        let mut pump = Pump::<Dropped, _, _>::new(coroutine, ReadBufferNone::default());
+
+        assert!(matches!(pump.resume(), PumpState::Complete(7)));
+    }
 }

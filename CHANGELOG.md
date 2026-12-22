@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added events: `Io::emit` under `V: Emits<E>`, `Pump::resume_with`, `Listen`, the `events:` line of `app!` and `app_async!`, the `events!` macro and the `events: Type` line of `vocab!`.
+
+  A coroutine tells its application what happens while it runs without suspending; the pump hands the events over at the next yield and at completion. `Vocab` gains `Event`.
+
 - Added the `Request`, `Vocab` and `Yields` traits and the `vocab!` macro.
 
   An application declares the requests its host answers in one vocabulary, shared by the coroutines of every protocol it speaks.

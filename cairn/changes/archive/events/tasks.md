@@ -14,5 +14,5 @@ change: events
 - [x] Unit tests: order at each yield and at completion, a failing coroutine's events, a nested front's events, an app without `events:` storing nothing
 - [x] Whole suite, clippy, fmt, Miri (stacked and tree borrows) green
 - [x] Proven in himalaya-sandbox (three app shapes, a PIM watch against Stalwart)
-- [ ] Owner review
-- [ ] Fold delta.md into spec/driver.md and spec/vocabulary.md, log entry, CHANGELOG
+- [x] Owner review
+- [x] Fold delta.md into spec/driver.md and spec/vocabulary.md, log entry, CHANGELOG

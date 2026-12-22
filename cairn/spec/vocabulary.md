@@ -103,7 +103,7 @@ The crate SHALL document a layer as taking its inner coroutine pinned by its cal
 
 ### Requirement: An application declares its catalogue with app!
 
-`app!` SHALL take one line per module, `field: path;`, each path naming a Rust module that exports `Module<'a>` and `Slot`, and SHALL generate `App<'a>` holding the modules (`App::modules`, an `AppModules`) and the read buffers, the vocabulary `AppVocab` with its sums `AppYield` and `AppOutput<'o>`, `App::new`, `App::with_buffers` with its `AppWithBuffers` (see "A run may borrow read buffers kept out of the App") and the implementation of `Run` for both. `app_async!` SHALL generate the same items from the same lines, implementing `RunAsync` instead: an application picks its runtime by the macro's name.
+`app!` SHALL take one line per module, `field: path;`, each path naming a Rust module that exports `Module<'a>` and `Slot`, and one optional line `events: path;` (see "An application listens through an events module"), and SHALL generate `App<'a>` holding the modules (`App::modules`, an `AppModules`, whose `events` field holds the events module or `()`) and the read buffers, the vocabulary `AppVocab` with its sums `AppYield` and `AppOutput<'o>`, `App::new`, `App::with_buffers` with its `AppWithBuffers` (see "A run may borrow read buffers kept out of the App") and the implementation of `Run` for both. `app_async!` SHALL generate the same items from the same lines, implementing `RunAsync` instead: an application picks its runtime by the macro's name.
 
 The catalogue SHALL be flat: a request yielded by any coroutine run on the `App`, a module's own coroutine included, SHALL reach the module of its slot. A request no module serves SHALL fail to compile where a coroutine asking it is run, and so SHALL two modules in one slot. An application SHALL declare one catalogue per Rust module, the generated names being fixed. A catalogue whose modules all borrow nothing SHALL still compile.
 
@@ -229,3 +229,24 @@ A module owning its view (`()`, `Arc<View>`) SHALL leave the `App` free of the c
 - GIVEN an application importing a library's `EchoRun`
 - WHEN it calls `app.echo_say(handle, line)`
 - THEN the command runs as `app.run` would run it, through the same modules
+
+### Requirement: An application listens through an events module
+
+`app!` and `app_async!` SHALL accept one line `events: path;`, `path` naming a Rust module that exports `Module<'a>` implementing `Listen<'a>` (`type Event`, `type View`, `new`, `listen`). With it, the app's vocabulary SHALL emit every `E` such that the module's `Event: From<E>`, and running a coroutine on the `App` SHALL call `listen` for each event in order, the events of a module's front included. Without it, events SHALL be dropped, nothing stored, and `AppModules::events` SHALL be `()`. The `events:` line SHALL take no `#[cfg]`.
+
+`events!` SHALL generate `pub enum AppEvent`, a fixed name like `App`, from `events! { #![derive(Debug)] Pim(PimEvent), .. }`: the inner attributes first go to the enum, then one variant per family (`#[cfg]` allowed) and one `From` impl per variant. It SHALL force no derive: a family needs a trait only when the invocation asks for it. An application listening to one family needs no `events!`, its module taking that family's type as `Event`.
+
+#### Scenario: A nested front
+- GIVEN an app with an events module, and a module whose front emits while serving a request
+- WHEN a coroutine emitting before and after that request runs on the app
+- THEN the listener gets every event in the order emitted
+
+#### Scenario: An app without an events line
+- GIVEN an app declared without `events:`
+- WHEN a coroutine emitting runs on it
+- THEN the run completes and nothing is stored
+
+#### Scenario: A family without Debug
+- GIVEN an `events!` invocation with no attribute and a family not implementing `Debug`
+- WHEN it is built
+- THEN it compiles

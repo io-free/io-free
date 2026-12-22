@@ -795,10 +795,12 @@ macro_rules! app {
     };
 }
 
-/// Declares the sum of the event families an application listens to,
-/// `AppEvent`, one variant per family, `#[cfg]` allowed, and the `From`
-/// of each, so that the vocabulary of [`app!`](crate::app!) emits them all.
-/// `AppEvent` derives `Debug`, which every family must implement.
+/// Declares the sum of the event families an application listens to, one
+/// variant per family, `#[cfg]` allowed, and the `From` of each, so that the
+/// vocabulary of [`app!`](crate::app!) emits them all. The enum is always
+/// `AppEvent`, as the catalogue is always `App`. Inner attributes first
+/// (`#![derive(Debug)]`) go to the enum, so a derive is the invocation's to
+/// ask, and its families' to allow. None is forced.
 ///
 /// Its events module takes `type Event = AppEvent`. An application
 /// listening to one family needs none: its module takes that family's
@@ -806,6 +808,7 @@ macro_rules! app {
 ///
 /// ```rust,ignore
 /// events! {
+///     #![derive(Debug)]
 ///     Pim(io_pim::watch::PimEvent),
 ///     #[cfg(feature = "timer")]
 ///     Timer(TimerEvent),
@@ -813,10 +816,10 @@ macro_rules! app {
 /// ```
 #[macro_export]
 macro_rules! events {
-    ($($(#[$m:meta])* $v:ident($e:ty)),+ $(,)?) => {
+    ($(#![$o:meta])* $($(#[$m:meta])* $v:ident($e:ty)),+ $(,)?) => {
         /// Every event family the application listens to.
         #[allow(missing_docs)]
-        #[derive(Debug)]
+        $(#[$o])*
         pub enum AppEvent {
             $($(#[$m])* $v($e),)+
         }
@@ -1047,5 +1050,26 @@ mod tests {
         assert_eq!(7, app.run(asked));
         assert!(<deaf::AppVocab as Emits<u32>>::event(1).is_none());
         assert_eq!(0, size_of::<<deaf::AppVocab as Vocab>::Event>());
+    }
+
+    /// The sum of two families needs no derive from its families.
+    #[allow(dead_code)]
+    mod no_debug {
+        pub struct Quiet;
+
+        pub struct Louder(pub u8);
+
+        events! {
+            Quiet(Quiet),
+            #[cfg(any())]
+            Gated(Louder),
+        }
+    }
+
+    /// An event converts into the sum of its families, whatever they derive.
+    #[test]
+    fn events_sum_forces_no_derive() {
+        let event: no_debug::AppEvent = no_debug::Quiet.into();
+        assert!(matches!(event, no_debug::AppEvent::Quiet(_)));
     }
 }

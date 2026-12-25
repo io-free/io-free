@@ -9,9 +9,9 @@ change: the-audit-before-the-merge
 
 - [x] Server APIs of io-imap and io-smtp (2026-12-25)
 - [x] `scram` as two plain fields, `ProcessCommand` left as it is (2026-12-25)
-- [ ] Every repository relocked, CI and live suites read
+- [x] Every repository relocked, CI and live suites green (2026-12-25)
 - [x] Android's end-to-end suite compared with `master` (the runs of 2026-12-14 were already on `coroutine-v2`): the same six cases fail on both, 2026-12-25
-- [ ] Manifest of the frozen revisions
+- [x] Revisions frozen on 2026-12-25, in the lane, facts/manifest.txt
 
 ## Facts
 

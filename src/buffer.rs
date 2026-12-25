@@ -7,6 +7,9 @@ use core::{error::Error, fmt, mem};
 use alloc::{vec, vec::Vec};
 
 /// An open stream, minted by the host.
+///
+/// One module mints every handle of a catalogue: the buffers are keyed by
+/// this number alone, whichever module gave it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Handle(
     /// The host's own number for the stream.

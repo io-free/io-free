@@ -71,8 +71,8 @@ The rulings of the next section answer 1 to 5, 7 and most of 11, each marked; 6,
 3. The wall clock: a parameter or a `TimeWall` request. Answered by ruling 3: a parameter.
 4. P5: the trait pair added to twelve crates. Answered by ruling 4.
 5. Two io-http versions in one binary during wave 2 (cardamum uses four HTTP crates): libraries first, applications in wave 4. Answered by ruling 5 (git pins, nothing published); Himalaya took io-http, io-jmap, io-gmail, io-msgraph and io-oauth together on 2026-12-06, one io-http in its graph.
-6. io-pimdir: port at all, and when; its spec requires `#[non_exhaustive]` on `PimdirPushOutcome`, against the family rule.
-7. io-sasl stays on `SaslCoroutine` (no I/O): to confirm the full-port ruling does not cover it. Answered by ruling 6.
+6. io-pimdir: port at all, and when; its spec requires `#[non_exhaustive]` on `PimdirPushOutcome`, against the family rule. Answered on 2026-12-25: its engine and index refresh are ported before the merge (see below).
+7. io-sasl stays on `SaslCoroutine` (no I/O): to confirm the full-port ruling does not cover it. Answered by ruling 6, reversed on 2026-12-25 (see below).
 8. io-proxy: a layer over `NetConnect`, or a coroutine run inside `NetHost`. Answered by the owner on 2026-12-06: a coroutine run inside pimalaya-stream's `NetHost`, so applications change nothing.
 9. Whether io-pimdir states capabilities itself (an offline queue as a backend).
 10. Step E capped at three capabilities until io-pim grows.
@@ -92,7 +92,7 @@ Accepted as recommended, all at once ("Oui à tout"):
 3. P3: the wall clock, randomness and identity are parameters given before the call; no `TimeWall` request. Revised by the owner on 2026-12-18 for the wall clock and identity (see below).
 4. P5: every port adds the `XClient`/`XClientAsync` trait pair with `run`.
 5. P6: nothing is published; every crate takes the others by git pins on their `coroutine-v2` branches.
-6. io-sasl stays as it is.
+6. io-sasl stays as it is. Reversed by the owner on 2026-12-25 (see below).
 7. Git: branches `coroutine-v2` in io-http, io-oauth, io-managesieve, io-jmap, io-msgraph, io-gmail, io-maildir and io-mbox, commits signed, pushes with `--no-follow-tags`, never master. Extended by the owner on 2026-12-06 to io-vdir, io-webdav, io-gcal, io-gpeople, io-gtasks, io-pim-discovery and io-proxy.
 8. Live tests through CI only (the crates' existing live jobs, Himalaya's `live` job by `workflow_dispatch`), on the Fastmail, Google and Microsoft test accounts, each night.
 
@@ -115,3 +115,12 @@ Taken while reviewing io-smtp; the io-smtp side is io-smtp cairn/changes/the-own
 - The wall clock and the host's identity are requests, asked where the value is used: `TimeWall` in io-time (the time since the Unix epoch), `EnvHostnameGet` and `EnvPidGet` in io-env. A wall clock given as a parameter grows stale while its coroutine runs (io-mbox judged a dotlock's age from a `now` taken before a long copy or wait, and had to count on with `TimeNow`, io-mbox cairn/log/2026-12-06-coroutine-v2.md); a request answered at the moment it is read has no such gap.
 - Randomness stays a parameter where it is today (the SCRAM nonce); a request for it is not ruled.
 - Follows: io-time-std, io-env-std and io-free-hosts answer the new requests; io-maildir and io-mbox ask them, their `pim` features without `std`, io-mbox's `now` parameter and its monotonic correction gone. Tracked in io-pim cairn/changes/the-account-layer.
+
+## Owner ruling, 2026-12-25 (no v1 coroutine left)
+
+The owner wants every library and application of the family on coroutines v2 before the `coroutine-v2` branches are merged, no v1 coroutine left anywhere, and the merge done once everything is validated. That brings in the two crates left out so far:
+
+- io-sasl: `SaslCoroutine` replaced by async mechanisms over io-free, with io-imap, io-smtp and io-managesieve, clients and servers, on it. Ruling 6 of 2026-12-05 is reversed.
+- io-pimdir: the sync engine, its verbs and the index refresh over io-free, with Neverest and the Android app driving them. The store format does not change.
+
+Both land on a `coroutine-v2` branch. Moving the remaining connectors of Neverest, the Android bridge and Carillon onto io-pim endpoints is not part of it: they already run on v2 libraries.

@@ -10,7 +10,7 @@ On the owner's word, `coroutine-v2` was squashed into `master` in 26 repositorie
 
 What differs from step 2 of the migration's tasks:
 
-- **No release.** No tag, nothing published and no version changed: 1.0.0 for the libraries and 2.0.0 for io-pimdir come with the publication. Until then io-pimdir's `semver-checks` job is red, its API breaking under the number 1.0.0.
+- **No release.** No tag, nothing published and no version changed: 1.0.0 for the libraries and 2.0.0 for io-pimdir come with the publication. Until then io-pimdir's `semver-checks` job is red: it looks for io-free on crates.io, where it is not, and stops before comparing anything. A 2.0.0 alone would not turn it green.
 - **pimalaya-config merged with the others**, where it was to wait for Himalaya's release: nothing pinned its `master`.
 - **io-sasl and io-pimdir joined**, migrated on 2026-12-25.
 - `msrv: true` is not set in the shared tests job.

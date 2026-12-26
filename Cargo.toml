@@ -10,7 +10,7 @@ categories = ["asynchronous", "network-programming", "no-std"]
 keywords = ["pimalaya", "coroutine", "io-free", "sans-io", "no-std"]
 homepage = "https://pimalaya.org"
 documentation = "https://docs.rs/io-free/latest/io_free"
-repository = "https://github.com/pimalaya/io-free"
+repository = "https://github.com/io-free/io-free"
 
 [package.metadata.docs.rs]
 all-features = true

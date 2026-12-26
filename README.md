@@ -1,4 +1,4 @@
-# io-free [![Coverage](https://img.shields.io/codecov/c/github/pimalaya/io-free/master?style=flat&logo=codecov&logoColor=white)](https://codecov.io/gh/pimalaya/io-free) [![Matrix](https://img.shields.io/badge/chat-%23pimalaya-blue?style=flat&logo=matrix&logoColor=white)](https://matrix.to/#/#pimalaya:matrix.org) [![Mastodon](https://img.shields.io/badge/news-%40pimalaya-blue?style=flat&logo=mastodon&logoColor=white)](https://fosstodon.org/@pimalaya) [![Sponsor](https://img.shields.io/badge/sponsor-pink?style=flat&logo=github-sponsors&logoColor=white)](https://pimalaya.org/sponsor/)
+# io-free [![Coverage](https://img.shields.io/codecov/c/github/io-free/io-free/master?style=flat&logo=codecov&logoColor=white)](https://codecov.io/gh/io-free/io-free) [![Matrix](https://img.shields.io/badge/chat-%23pimalaya-blue?style=flat&logo=matrix&logoColor=white)](https://matrix.to/#/#pimalaya:matrix.org) [![Mastodon](https://img.shields.io/badge/news-%40pimalaya-blue?style=flat&logo=mastodon&logoColor=white)](https://fosstodon.org/@pimalaya) [![Sponsor](https://img.shields.io/badge/sponsor-pink?style=flat&logo=github-sponsors&logoColor=white)](https://pimalaya.org/sponsor/)
 
 I/O-free, runtime-agnostic coroutine core for Rust
 
@@ -111,7 +111,7 @@ fn main() {
 - **One catalogue for every protocol**: an app declares its modules once with `app!`, and runs the coroutines of all its protocols on them.
 - **Swappable modules**: a module is plain Rust serving one slot (network, environment, clock), so an app or a test replaces one in a line.
 - **Libraries without clients**: a protocol ships its commands as extension traits over `Run` and `RunAsync`, blocking or async, from one list.
-- **Requests in their own crates**: the core defines none. Network ([io-net](https://github.com/pimalaya/io-net)), files, clock, random bytes, programs, environment and notifications each come as a crate, with one more per host (io-net-std, ...), and a third-party request plugs in the same way.
+- **Requests in their own crates**: the core defines none. Network ([io-net](https://github.com/io-free/io-net)), files, clock, random bytes, programs, environment and notifications each come as a crate, with one more per host (io-net-std, ...), and a third-party request plugs in the same way.
 - **Layers**: a coroutine can answer another one's requests (a cipher, HTTP, a proxy) without the host knowing.
 - **Bounded memory**: read buffers grow up to a limit you set, and the driver and the pump allocate nothing.
 
@@ -125,7 +125,7 @@ See complete examples at [./examples](./examples).
 
 Have also a look at real-world projects built on top of this library:
 
-- [io-net](https://github.com/pimalaya/io-net): I/O-free network requests for Rust
+- [io-net](https://github.com/io-free/io-net): I/O-free network requests for Rust
 - [io-smtp](https://github.com/pimalaya/io-smtp): SMTP client and server library for Rust
 
 ## License

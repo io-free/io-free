@@ -1,7 +1,7 @@
 ---
 cairn: change
 id: the-audit-before-the-merge
-status: proposed
+status: active
 created: 2026-12-25
 ---
 

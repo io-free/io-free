@@ -15,30 +15,32 @@ change: the-audit-before-the-merge
 
 ## Facts
 
-- [ ] Manifest and copies
-- [ ] Rulings in force, one line each
-- [ ] Dependency graph, API dumps and their differences
-- [ ] Contract differences of the seven applications
-- [ ] Risky calls, gated fields, sizes
+- [x] Manifest and copies
+- [x] Rulings in force, one line each
+- [x] Dependency graph, API dumps and their differences
+- [x] Contract differences of the seven applications
+- [x] Risky calls, gated fields, sizes
 
 ## Wave 1
 
-- [ ] Architecture
-- [ ] Public contracts
-- [ ] Data
-- [ ] Refutation
+- [x] Architecture
+- [x] Public contracts
+- [x] Data
+- [x] Refutation
 
-## Wave 2, on the owner's word
+## Wave 2, with the first on the owner's word (2026-12-25)
 
-- [ ] Execution
-- [ ] Security
-- [ ] Fidelity
-- [ ] Refutation
+- [x] Execution
+- [x] Security
+- [x] Fidelity
+- [x] Refutation
 
 ## Close
 
 - [ ] Owner's rulings on the short list
-- [ ] Fixes and guards
-- [ ] One reading of the difference since the freeze
-- [ ] Suites on the final heads
-- [ ] Report in cairn/log, patchable findings in BUGS.md
+- [x] Fixes, each with its test, in local commits (2026-12-26)
+- [ ] Guards for whole classes, on the owner's word (.lanes/audit-2026-12/plan/OWNER.md)
+- [x] One reading of the difference since the freeze (2026-12-26)
+- [x] Suites on the final heads, against the siblings' checkouts (2026-12-26)
+- [ ] Push, relock, CI and live suites (.lanes/audit-2026-12/plan/LANDING.md)
+- [x] Report in cairn/log, patchable findings in BUGS.md (2026-12-26)

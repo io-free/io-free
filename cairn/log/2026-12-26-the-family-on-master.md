@@ -15,6 +15,8 @@ What differs from step 2 of the migration's tasks:
 - **io-sasl and io-pimdir joined**, migrated on 2026-12-25.
 - `msrv: true` is not set in the shared tests job.
 
-Every `coroutine-v2` branch stays: comodoro, mml, sirup, unfog and linux pin them, and server pins commits found nowhere else.
+The merged `coroutine-v2` branches were deleted the same day on the owner's word, io-free's old one with them, each proven to hold nothing beyond `master` first. stream, io-proxy and linux keep theirs, whose work is found nowhere else.
+
+Two things still point at what is gone. comodoro, mml, sirup, unfog and linux name the branch in their manifests: their locks resolve on a machine that already holds the commits, and they move to `master` when they are taken up. server pins commits that no branch holds any more: cargo still fetches them by hash, a Nix build finds them only in a cache that already has them, so its pins move before it is built anywhere new.
 
 Capabilities touched: none.

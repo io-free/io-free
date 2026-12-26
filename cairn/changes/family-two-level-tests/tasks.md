@@ -31,7 +31,7 @@ Carried over from the same session (not this change):
 - [ ] ortie uncommitted: `use io_free::app;` and `crate::` paths in test modules, gate then commit
 - [ ] Replace the inline-qualified `io_free::app!` family-wide (about 150 sites, io-free's own doc examples at src/app.rs:200 and :722 first) and write the no-inline-path rule into GUIDELINES crate-004
 - [ ] ortie declares rust-version 1.89 while io-net-std needs 1.92 (msrv job of the merge plan)
-- [ ] The merge to master (family-migration tasks, step 2) waits for this change
+- [-] The merge to master (family-migration tasks, step 2) waits for this change: dropped, the owner merged first (2026-12-26)
 
 Night run of 2026-12-14 (owner: "go to the end of the plan; at the exit everything committed, pushed and pinned on the latest commits in every app: himalaya, cardamum, calendula, ortie, carillon, neverest, android; review in the morning"):
 - [x] Tier 1 (io-free, small io-* crates and std hosts, io-net, io-socks, io-fs-std, io-net-std), tier 2 (io-http, io-maildir, io-mbox, io-vdir, io-oauth), tier 3 (io-jmap, io-managesieve, io-msgraph, io-pim-discovery, io-webdav), tier 4 (io-imap, io-smtp, Google crates) executed by agents in parallel, uncommitted; brief in the session scratchpad execute-brief.md
